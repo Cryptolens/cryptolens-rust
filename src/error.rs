@@ -11,6 +11,24 @@ pub enum Error {
     #[error("api error: {0}")]
     Api(String),
 
+    #[error("the response does not contain a signed license")]
+    MissingSignature,
+
+    #[error("the license signature is invalid")]
+    InvalidSignature,
+
+    #[error("the signed license belongs to a different product")]
+    ProductMismatch,
+
+    #[error("the signed license key does not match the requested key")]
+    LicenseKeyMismatch,
+
+    #[error("the signature is outside the allowed offline time window")]
+    SignatureAge,
+
+    #[error("a machine code could not be obtained on this device")]
+    MachineCodeUnavailable,
+
     #[error("base64 decoding error: {0}")]
     Decode(#[from] base64::DecodeError),
 

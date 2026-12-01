@@ -1,0 +1,61 @@
+name: Rust CI
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up stable Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+
+      - name: Install OpenSSL on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install openssl:x64-windows-static-md
+
+      - name: Check formatting and lints
+        if: runner.os == 'Linux'
+        run: |
+          cargo +stable fmt --all -- --check
+          cargo +stable clippy --all-targets --all-features -- -D warnings
+
+      - name: Run offline tests
+        run: cargo +stable test --all-features
+
+      - name: Verify the bundled license example
+        run: cargo +stable run --example from_str
+
+  semgrep:
+    name: Semgrep
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Scan Rust and GitHub Actions
+        run: >-
+          pipx run --spec semgrep==1.187.0 semgrep scan
+          --config p/rust --config p/github-actions
+          --severity WARNING --severity ERROR --error
+          --metrics=off .

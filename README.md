@@ -82,3 +82,9 @@ moving to version `0.1.0` at least the following needs to be implemented:
        Or should we just expose the time as an integer and let the user deal with this
        as we do now?
  * [ ] Possibly change capitalization of names to make them more rust-like
+
+## Devolens License Server ML-DSA pilot
+
+Enable the Cargo feature `ml-dsa` and use OpenSSL 3.5 or later with the `openssl` crate 0.10.81 or later. Call `license_server_mldsa::verify_local_ml_dsa_license` with the response JSON, pinned public key PEM, product ID and license key.
+
+Request the pilot format from the on-premises License Server with `LicenseFormat=MLDsaV1` on the form POST to `Activate` or `GetKey`. Apply the application's machine, lease and expiry rules to the authenticated claims. Existing RSA requests use the established SDK methods.

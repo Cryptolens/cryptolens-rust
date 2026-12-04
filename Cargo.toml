@@ -11,6 +11,9 @@ edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
+[features]
+ml-dsa = []
+
 [dependencies]
 base64 = { version = "0.22" }
 derive_builder = { version = "0.20" }

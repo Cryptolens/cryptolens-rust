@@ -13,16 +13,21 @@ edition = "2024"
 
 [features]
 ml-dsa = []
+ml-kem = ["dep:openssl-sys", "dep:foreign-types", "dep:zeroize"]
 
 [dependencies]
 base64 = { version = "0.22" }
 derive_builder = { version = "0.20" }
-openssl = { version = "0.10" }
+openssl = { version = "0.10.82" }
 reqwest = { version = "0.12", features = ["default-tls","json"], default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde-xml-rs = {version = "0.8" }
 serde_json = { version = "1" }
 thiserror = { version = "2.0" }
+
+openssl-sys = { version = "0.9.118", optional = true }
+foreign-types = { version = "0.3", optional = true }
+zeroize = { version = "1", optional = true }
 
 [dev-dependencies]
 serde_urlencoded = { version = "0.7.1" }

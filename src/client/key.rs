@@ -173,6 +173,83 @@ impl Client {
 
         res.try_into()
     }
+
+    /// Activates a hosted license and returns its verified ML-DSA claims.
+    #[cfg(feature = "ml-dsa")]
+    pub async fn key_activate_ml_dsa(
+        &self,
+        token: &str,
+        trusted_publisher_key_pem: &[u8],
+        product_id: u32,
+        license_key: &str,
+        machine_code: &str,
+    ) -> Result<serde_json::Value> {
+        self.request_hosted_ml_dsa(
+            "Activate",
+            token,
+            trusted_publisher_key_pem,
+            product_id,
+            license_key,
+            Some(machine_code),
+        )
+        .await
+    }
+
+    /// Retrieves and verifies a hosted license without activating a device.
+    #[cfg(feature = "ml-dsa")]
+    pub async fn key_get_key_ml_dsa(
+        &self,
+        token: &str,
+        trusted_publisher_key_pem: &[u8],
+        product_id: u32,
+        license_key: &str,
+    ) -> Result<serde_json::Value> {
+        self.request_hosted_ml_dsa(
+            "GetKey",
+            token,
+            trusted_publisher_key_pem,
+            product_id,
+            license_key,
+            None,
+        )
+        .await
+    }
+
+    #[cfg(feature = "ml-dsa")]
+    async fn request_hosted_ml_dsa(
+        &self,
+        action: &str,
+        token: &str,
+        trusted_publisher_key_pem: &[u8],
+        product_id: u32,
+        license_key: &str,
+        machine_code: Option<&str>,
+    ) -> Result<serde_json::Value> {
+        use crate::license_server_mldsa::{LOCAL_ML_DSA_LICENSE_FORMAT, verify_local_ml_dsa_license};
+
+        let product_id_text = product_id.to_string();
+        let mut parameters = vec![
+            ("token", token),
+            ("ProductId", product_id_text.as_str()),
+            ("Key", license_key),
+            ("LicenseFormat", LOCAL_ML_DSA_LICENSE_FORMAT),
+        ];
+        if let Some(machine_code) = machine_code {
+            parameters.push(("MachineCode", machine_code));
+        }
+
+        let response = self
+            .client
+            .post(format!("https://api.cryptolens.io/api/key/{action}"))
+            .form(&parameters)
+            .send()
+            .await?
+            .error_for_status()?
+            .text()
+            .await?;
+        verify_local_ml_dsa_license(&response, trusted_publisher_key_pem, product_id, license_key)
+            .map_err(|error| Error::Custom(error.to_string()))
+    }
 }
 
 impl LicenseKey {

@@ -82,3 +82,40 @@ moving to version `0.1.0` at least the following needs to be implemented:
        Or should we just expose the time as an integer and let the user deal with this
        as we do now?
  * [ ] Possibly change capitalization of names to make them more rust-like
+
+## Devolens License Server ML-DSA pilot
+
+Enable the Cargo feature `ml-dsa` and use OpenSSL 3.5 or later with the `openssl` crate 0.10.81 or later. Call `license_server_mldsa::verify_local_ml_dsa_license` with the response JSON, pinned public key PEM, product ID and license key.
+
+Request the pilot format from the on-premises License Server with `LicenseFormat=MLDsaV1` on the form POST to `Activate` or `GetKey`. Apply the application's machine, lease and expiry rules to the authenticated claims. Existing RSA requests use the established SDK methods.
+
+## Hosted ML-DSA licenses
+
+Enable the `ml-dsa` feature and use `Client::key_activate_ml_dsa` or `Client::key_get_key_ml_dsa`. Pass the access token, trusted publisher PEM, product ID, license key, and the machine code for activation.
+
+These methods send `LicenseFormat=MLDsaV1` to `https://api.cryptolens.io` and verify the response using your trusted publisher public key before returning claims. Use GetKey to retrieve license state without activating a device. Your application still applies its license policy to the verified claims.
+
+## Choose the signature algorithm in configuration
+
+The configured Activate and GetKey methods return verified claims. RSA is the default and uses `RSAKeyValue` XML. To use ML-DSA-44, supply the trusted public key as a PEM string or a single line of standard Base64 containing its DER SubjectPublicKeyInfo, without the PEM header and footer. The existing ML-DSA verification helpers accept both key encodings.
+
+The example reads the public key from an environment string. Set the token, license key, machine code and product ID for your application. For on-premises licensing, set `server_url` to the local License Server address, such as `http://licenses.internal:8080`. Use the publisher key for hosted or relayed signatures and the server response key for locally signed licenses. Apply the application's machine, expiry and lease policy after verification.
+
+```rust
+use cryptolens::{Client, KeySigningConfig, LicenseSignatureAlgorithm};
+
+let public_key = std::env::var("DEVOLENS_PUBLIC_KEY")?;
+let mut options = KeySigningConfig::new(&public_key);
+options.signature_algorithm = LicenseSignatureAlgorithm::MlDsa44;
+let token = std::env::var("DEVOLENS_TOKEN")?;
+let key = std::env::var("DEVOLENS_LICENSE_KEY")?;
+let client = Client::new();
+let claims = client.key_activate_configured(&options, &token, 1234, &key, machine_code, 0).await?;
+let current = client.key_get_key_configured(&options, &token, 1234, &key).await?;
+```
+
+### Verifying ML-DSA activation files
+
+Call `cryptolens::license_server_mldsa::verify_ml_dsa_activation_file` with the downloaded `.skm` path, the trusted publisher public key in SubjectPublicKeyInfo PEM, the expected product ID, and the expected license key. The file loader accepts files up to 8 MiB and returns the verified license claims.
+
+For a response signed by a local License Server, use `cryptolens::license_server_mldsa::verify_local_ml_dsa_license` with the trusted License Server response public key. If the server forwards a hosted response, verify it with the trusted publisher public key. Apply the application's expiry, machine, and lease rules to the authenticated claims.

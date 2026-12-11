@@ -152,7 +152,177 @@ pub struct RsaKeyValue {
 
 pub type PublicKey = openssl::pkey::PKey<openssl::pkey::Public>;
 
+/// The verification policy for configured license operations.
+#[derive(Clone, Copy, Debug, Default)]
+pub enum LicenseSignatureAlgorithm {
+    #[default]
+    Rsa,
+    #[cfg(feature = "ml-dsa")]
+    MlDsa44,
+}
+
+/// Trusted signing key and endpoint for Activate and GetKey.
+pub struct KeySigningConfig<'a> {
+    pub public_key: &'a str,
+    pub signature_algorithm: LicenseSignatureAlgorithm,
+    pub server_url: &'a str,
+}
+
+impl<'a> KeySigningConfig<'a> {
+    pub fn new(public_key: &'a str) -> Self {
+        Self {
+            public_key,
+            signature_algorithm: LicenseSignatureAlgorithm::Rsa,
+            server_url: "https://api.cryptolens.io",
+        }
+    }
+}
+
 impl Client {
+    /// Activate a device and return authenticated claims.
+    pub async fn key_activate_configured(
+        &self,
+        config: &KeySigningConfig<'_>,
+        token: &str,
+        product_id: u32,
+        license_key: &str,
+        machine_code: &str,
+        floating_time_interval: IntervalInSecs,
+    ) -> Result<serde_json::Value> {
+        let interval = floating_time_interval.to_string();
+        self.request_configured_key(
+            config,
+            "Activate",
+            token,
+            product_id,
+            license_key,
+            vec![
+                ("MachineCode", machine_code),
+                ("FloatingTimeInterval", interval.as_str()),
+            ],
+        )
+        .await
+    }
+
+    /// Retrieve authenticated claims without activating a device.
+    pub async fn key_get_key_configured(
+        &self,
+        config: &KeySigningConfig<'_>,
+        token: &str,
+        product_id: u32,
+        license_key: &str,
+    ) -> Result<serde_json::Value> {
+        self.request_configured_key(config, "GetKey", token, product_id, license_key, Vec::new())
+            .await
+    }
+
+    async fn request_configured_key(
+        &self,
+        config: &KeySigningConfig<'_>,
+        action: &str,
+        token: &str,
+        product_id: u32,
+        license_key: &str,
+        mut parameters: Vec<(&str, &str)>,
+    ) -> Result<serde_json::Value> {
+        let address = reqwest::Url::parse(config.server_url)
+            .map_err(|error| Error::Custom(error.to_string()))?;
+        if !matches!(address.scheme(), "http" | "https")
+            || !address.has_host()
+            || !address.username().is_empty()
+            || address.password().is_some()
+            || address.query().is_some()
+            || address.fragment().is_some()
+        {
+            return Err(Error::Custom(
+                "Supply an HTTP or HTTPS License Server base URL.".into(),
+            ));
+        }
+        let product = product_id.to_string();
+        parameters.extend([
+            ("token", token),
+            ("ProductId", &product),
+            ("Key", license_key),
+        ]);
+        match config.signature_algorithm {
+            LicenseSignatureAlgorithm::Rsa => {
+                parameters.extend([("Sign", "true"), ("SignMethod", "1"), ("ModelVersion", "3")]);
+            }
+            #[cfg(feature = "ml-dsa")]
+            LicenseSignatureAlgorithm::MlDsa44 => {
+                parameters.push((
+                    "LicenseFormat",
+                    crate::license_server_mldsa::LOCAL_ML_DSA_LICENSE_FORMAT,
+                ));
+            }
+        }
+
+        let endpoint = format!(
+            "{}/api/key/{action}",
+            config.server_url.trim_end_matches('/')
+        );
+        let response = self
+            .client
+            .post(endpoint)
+            .form(&parameters)
+            .send()
+            .await?
+            .error_for_status()?
+            .text()
+            .await?;
+        match config.signature_algorithm {
+            LicenseSignatureAlgorithm::Rsa => {
+                #[derive(Deserialize)]
+                struct Envelope {
+                    #[serde(rename = "licenseKey", alias = "LicenseKey")]
+                    license_key: String,
+                    #[serde(alias = "Signature")]
+                    signature: String,
+                    #[serde(alias = "Result")]
+                    result: u8,
+                }
+
+                let envelope: Envelope = serde_json::from_str(&response)?;
+                if envelope.result != 0 {
+                    return Err(Error::Custom("The RSA license request failed.".into()));
+                }
+                let payload = STANDARD.decode(envelope.license_key)?;
+                let signature = STANDARD.decode(envelope.signature)?;
+                let public_key: PublicKey =
+                    RsaKeyValue::from_xml_str(config.public_key)?.try_into()?;
+                let mut verifier = openssl::sign::Verifier::new(
+                    openssl::hash::MessageDigest::sha256(),
+                    &public_key,
+                )?;
+                if !verifier.verify_oneshot(&signature, &payload)? {
+                    return Err(Error::Custom(
+                        "The RSA license signature is invalid.".into(),
+                    ));
+                }
+
+                let claims: serde_json::Value = serde_json::from_slice(&payload)?;
+                if claims["ProductId"].as_u64() != Some(u64::from(product_id))
+                    || claims["Key"].as_str() != Some(license_key)
+                {
+                    return Err(Error::Custom(
+                        "The signed RSA license does not match the request.".into(),
+                    ));
+                }
+                Ok(claims)
+            }
+            #[cfg(feature = "ml-dsa")]
+            LicenseSignatureAlgorithm::MlDsa44 => {
+                crate::license_server_mldsa::verify_local_ml_dsa_license(
+                    &response,
+                    config.public_key.as_bytes(),
+                    product_id,
+                    license_key,
+                )
+                .map_err(|error| Error::Custom(error.to_string()))
+            }
+        }
+    }
+
     pub async fn key_activate(
         &self,
         token: impl AsRef<str>,
@@ -225,7 +395,9 @@ impl Client {
         license_key: &str,
         machine_code: Option<&str>,
     ) -> Result<serde_json::Value> {
-        use crate::license_server_mldsa::{LOCAL_ML_DSA_LICENSE_FORMAT, verify_local_ml_dsa_license};
+        use crate::license_server_mldsa::{
+            LOCAL_ML_DSA_LICENSE_FORMAT, verify_local_ml_dsa_license,
+        };
 
         let product_id_text = product_id.to_string();
         let mut parameters = vec![
@@ -247,8 +419,13 @@ impl Client {
             .error_for_status()?
             .text()
             .await?;
-        verify_local_ml_dsa_license(&response, trusted_publisher_key_pem, product_id, license_key)
-            .map_err(|error| Error::Custom(error.to_string()))
+        verify_local_ml_dsa_license(
+            &response,
+            trusted_publisher_key_pem,
+            product_id,
+            license_key,
+        )
+        .map_err(|error| Error::Custom(error.to_string()))
     }
 }
 

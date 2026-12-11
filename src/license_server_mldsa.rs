@@ -68,7 +68,17 @@ fn verify_envelope(
     }
     let payload = STANDARD.decode(response.signed_payload)?;
     let signature = STANDARD.decode(response.signature)?;
-    let key = PKey::public_key_from_pem(trusted_public_key_pem)?;
+    let key_text = std::str::from_utf8(trusted_public_key_pem)?.trim();
+    let key = if key_text.contains("-----BEGIN ") {
+        PKey::public_key_from_pem(key_text.as_bytes())?
+    } else {
+        let der = STANDARD.decode(key_text)?;
+        let key = PKey::public_key_from_der(&der)?;
+        if key.public_key_to_der()? != der {
+            return Err("Invalid SubjectPublicKeyInfo public key.".into());
+        }
+        key
+    };
     if !key.is_a(KeyType::ML_DSA_44)
         || !Verifier::new_without_digest(&key)?.verify_oneshot(&signature, &payload)?
     {

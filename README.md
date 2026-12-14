@@ -97,21 +97,34 @@ These methods send `LicenseFormat=MLDsaV1` to `https://api.cryptolens.io` and ve
 
 ## Choose the signature algorithm in configuration
 
-The configured Activate and GetKey methods return verified claims. RSA is the default and uses `RSAKeyValue` XML. To use ML-DSA-44, supply the trusted public key as a PEM string or a single line of standard Base64 containing its DER SubjectPublicKeyInfo, without the PEM header and footer. The existing ML-DSA verification helpers accept both key encodings.
+The configured Activate and GetKey methods return verified claims. The configured constructor infers the algorithm from the public key. RSA uses `RSAKeyValue` XML. To use ML-DSA-44, supply the trusted public key as a PEM string or a single line of standard Base64 containing its DER SubjectPublicKeyInfo, without the PEM header and footer. The existing ML-DSA verification helpers accept both key encodings.
 
 The example reads the public key from an environment string. Set the token, license key, machine code and product ID for your application. For on-premises licensing, set `server_url` to the local License Server address, such as `http://licenses.internal:8080`. Use the publisher key for hosted or relayed signatures and the server response key for locally signed licenses. Apply the application's machine, expiry and lease policy after verification.
 
+Enable the `ml-dsa` feature. `KeySigningConfig::new` selects the online algorithm from the trusted key. Use RSA XML for RSA or a PEM or one-line key for ML-DSA-44. The file loader in this example expects an ML-DSA file and verifies the expected product ID and license key. Use the existing RSA offline verification path for RSA files. Run the snippet in an async function that can return errors.
+
+Call the operation you need. Activate can assign a device, GetKey reads the license, and loading a file works offline.
+
 ```rust
-use cryptolens::{Client, KeySigningConfig, LicenseSignatureAlgorithm};
+use cryptolens::{Client, KeySigningConfig};
+use cryptolens::license_server_mldsa::verify_ml_dsa_activation_file;
 
 let public_key = std::env::var("DEVOLENS_PUBLIC_KEY")?;
-let mut options = KeySigningConfig::new(&public_key);
-options.signature_algorithm = LicenseSignatureAlgorithm::MlDsa44;
 let token = std::env::var("DEVOLENS_TOKEN")?;
 let key = std::env::var("DEVOLENS_LICENSE_KEY")?;
+let product_id = 1234;
+
 let client = Client::new();
-let claims = client.key_activate_configured(&options, &token, 1234, &key, machine_code, 0).await?;
-let current = client.key_get_key_configured(&options, &token, 1234, &key).await?;
+let options = KeySigningConfig::new(&public_key);
+let activated = client
+    .key_activate_configured(&options, &token, product_id, &key, machine_code, 0)
+    .await?;
+let current = client
+    .key_get_key_configured(&options, &token, product_id, &key)
+    .await?;
+let loaded = verify_ml_dsa_activation_file(
+    "license.skm", public_key.as_bytes(), product_id, &key,
+)?;
 ```
 
 ### Verifying ML-DSA activation files

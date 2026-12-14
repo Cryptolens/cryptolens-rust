@@ -49,6 +49,26 @@ pub fn verify_local_ml_dsa_license(
     Ok(license.clone())
 }
 
+pub(crate) fn read_ml_dsa_44_key(
+    trusted_public_key_pem: &[u8],
+) -> Result<PKey<openssl::pkey::Public>, Box<dyn std::error::Error>> {
+    let key_text = std::str::from_utf8(trusted_public_key_pem)?.trim();
+    let key = if key_text.contains("-----BEGIN ") {
+        PKey::public_key_from_pem(key_text.as_bytes())?
+    } else {
+        let der = STANDARD.decode(key_text)?;
+        let key = PKey::public_key_from_der(&der)?;
+        if key.public_key_to_der()? != der {
+            return Err("Invalid SubjectPublicKeyInfo public key.".into());
+        }
+        key
+    };
+    if !key.is_a(KeyType::ML_DSA_44) {
+        return Err("A trusted ML-DSA-44 public key is required.".into());
+    }
+    Ok(key)
+}
+
 fn verify_envelope(
     response_json: &str,
     trusted_public_key_pem: &[u8],
@@ -68,20 +88,8 @@ fn verify_envelope(
     }
     let payload = STANDARD.decode(response.signed_payload)?;
     let signature = STANDARD.decode(response.signature)?;
-    let key_text = std::str::from_utf8(trusted_public_key_pem)?.trim();
-    let key = if key_text.contains("-----BEGIN ") {
-        PKey::public_key_from_pem(key_text.as_bytes())?
-    } else {
-        let der = STANDARD.decode(key_text)?;
-        let key = PKey::public_key_from_der(&der)?;
-        if key.public_key_to_der()? != der {
-            return Err("Invalid SubjectPublicKeyInfo public key.".into());
-        }
-        key
-    };
-    if !key.is_a(KeyType::ML_DSA_44)
-        || !Verifier::new_without_digest(&key)?.verify_oneshot(&signature, &payload)?
-    {
+    let key = read_ml_dsa_44_key(trusted_public_key_pem)?;
+    if !Verifier::new_without_digest(&key)?.verify_oneshot(&signature, &payload)? {
         return Err("The ML-DSA signature is invalid.".into());
     }
 

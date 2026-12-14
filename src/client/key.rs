@@ -170,9 +170,17 @@ pub struct KeySigningConfig<'a> {
 
 impl<'a> KeySigningConfig<'a> {
     pub fn new(public_key: &'a str) -> Self {
+        #[cfg(feature = "ml-dsa")]
+        let algorithm = if crate::license_server_mldsa::read_ml_dsa_44_key(public_key.as_bytes()).is_ok() {
+            LicenseSignatureAlgorithm::MlDsa44
+        } else {
+            LicenseSignatureAlgorithm::Rsa
+        };
+        #[cfg(not(feature = "ml-dsa"))]
+        let algorithm = LicenseSignatureAlgorithm::Rsa;
         Self {
             public_key,
-            signature_algorithm: LicenseSignatureAlgorithm::Rsa,
+            signature_algorithm: algorithm,
             server_url: "https://api.cryptolens.io",
         }
     }
@@ -246,10 +254,14 @@ impl Client {
         ]);
         match config.signature_algorithm {
             LicenseSignatureAlgorithm::Rsa => {
+                // Reject a key that cannot be used with this policy before changing activation state.
+                let _: PublicKey = RsaKeyValue::from_xml_str(config.public_key)?.try_into()?;
                 parameters.extend([("Sign", "true"), ("SignMethod", "1"), ("ModelVersion", "3")]);
             }
             #[cfg(feature = "ml-dsa")]
             LicenseSignatureAlgorithm::MlDsa44 => {
+                crate::license_server_mldsa::read_ml_dsa_44_key(config.public_key.as_bytes())
+                    .map_err(|error| Error::Custom(error.to_string()))?;
                 parameters.push((
                     "LicenseFormat",
                     crate::license_server_mldsa::LOCAL_ML_DSA_LICENSE_FORMAT,

@@ -408,9 +408,11 @@ impl Client {
         machine_code: Option<&str>,
     ) -> Result<serde_json::Value> {
         use crate::license_server_mldsa::{
-            LOCAL_ML_DSA_LICENSE_FORMAT, verify_local_ml_dsa_license,
+            LOCAL_ML_DSA_LICENSE_FORMAT, read_ml_dsa_44_key, verify_local_ml_dsa_license,
         };
 
+        read_ml_dsa_44_key(trusted_publisher_key_pem)
+            .map_err(|error| Error::Custom(error.to_string()))?;
         let product_id_text = product_id.to_string();
         let mut parameters = vec![
             ("token", token),

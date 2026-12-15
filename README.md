@@ -82,3 +82,53 @@ moving to version `0.1.0` at least the following needs to be implemented:
        Or should we just expose the time as an integer and let the user deal with this
        as we do now?
  * [ ] Possibly change capitalization of names to make them more rust-like
+
+## Devolens License Server ML-DSA pilot
+
+Enable the Cargo feature `ml-dsa` and use OpenSSL 3.5 or later with the `openssl` crate 0.10.81 or later. Call `license_server_mldsa::verify_local_ml_dsa_license` with the response JSON, pinned public key PEM, product ID and license key.
+
+Request the pilot format from the on-premises License Server with `LicenseFormat=MLDsaV1` on the form POST to `Activate` or `GetKey`. Apply the application's machine, lease and expiry rules to the authenticated claims. Existing RSA requests use the established SDK methods.
+
+## Hosted ML-DSA licenses
+
+Enable the `ml-dsa` feature and use `Client::key_activate_ml_dsa` or `Client::key_get_key_ml_dsa`. Pass the access token, trusted publisher PEM, product ID, license key, and the machine code for activation.
+
+These methods send `LicenseFormat=MLDsaV1` to `https://api.cryptolens.io` and verify the response using your trusted publisher public key before returning claims. Use GetKey to retrieve license state without activating a device. Your application still applies its license policy to the verified claims.
+
+## Choose the signature algorithm in configuration
+
+The configured Activate and GetKey methods return verified claims. The configured constructor infers the algorithm from the public key. RSA uses `RSAKeyValue` XML. To use ML-DSA-44, supply the trusted public key as a PEM string or a single line of standard Base64 containing its DER SubjectPublicKeyInfo, without the PEM header and footer. The existing ML-DSA verification helpers accept both key encodings.
+
+Replace the example strings with your trusted public key, access token, and license key. Set the machine code and product ID for your application. For on-premises licensing, set `server_url` to the local License Server address, such as `http://licenses.internal:8080`. Use the publisher key for hosted or relayed signatures and the server response key for locally signed licenses. Apply the application's machine, expiry and lease policy after verification.
+
+Enable the `ml-dsa` feature. `KeySigningConfig::new` selects the online algorithm from the trusted key. Use RSA XML for RSA or a PEM or one-line key for ML-DSA-44. The file loader in this example expects an ML-DSA file and verifies the expected product ID and license key. Use the existing RSA offline verification path for RSA files. Run the snippet in an async function that can return errors.
+
+Call the operation you need. Activate can assign a device, GetKey reads the license, and loading a file works offline.
+
+```rust
+use cryptolens::{Client, KeySigningConfig};
+use cryptolens::license_server_mldsa::verify_ml_dsa_activation_file;
+
+let public_key = "YOUR_ONE_LINE_ML_DSA_44_PUBLIC_KEY";
+let token = "YOUR_ACTIVATE_AND_GET_KEY_ACCESS_TOKEN";
+let key = "YOUR_LICENSE_KEY";
+let product_id = 1234;
+
+let client = Client::new();
+let options = KeySigningConfig::new(public_key);
+let activated = client
+    .key_activate_configured(&options, token, product_id, key, machine_code, 0)
+    .await?;
+let current = client
+    .key_get_key_configured(&options, token, product_id, key)
+    .await?;
+let loaded = verify_ml_dsa_activation_file(
+    "license.skm", public_key.as_bytes(), product_id, key,
+)?;
+```
+
+### Verifying ML-DSA activation files
+
+Call `cryptolens::license_server_mldsa::verify_ml_dsa_activation_file` with the downloaded `.skm` path, the trusted publisher public key in SubjectPublicKeyInfo PEM, the expected product ID, and the expected license key. The file loader accepts files up to 8 MiB and returns the verified license claims.
+
+For a response signed by a local License Server, use `cryptolens::license_server_mldsa::verify_local_ml_dsa_license` with the trusted License Server response public key. If the server forwards a hosted response, verify it with the trusted publisher public key. Apply the application's expiry, machine, and lease rules to the authenticated claims.

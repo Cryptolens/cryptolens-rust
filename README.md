@@ -2,11 +2,27 @@
 
 Activate license keys from Rust and verify saved licenses offline. You'll need the OpenSSL headers and libraries to build the crate. [OpenSSL setup](https://docs.rs/openssl/latest/openssl/#automatic) · [Devolens API reference](https://app.cryptolens.io/docs/api/v3)
 
+## Installation
+
+Add the SDK and the Tokio runtime used in the examples to your `Cargo.toml`.
+
+```toml
+[dependencies]
+cryptolens = "0.1.1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+```
+
+For ML-DSA-44, use OpenSSL 3.5 or later and replace the `cryptolens` line with the following.
+
+```toml
+cryptolens = { version = "0.1.1", features = ["ml-dsa"] }
+```
+
 ## Key verification
 
 Create an access token with **Activate** permission and make sure it can return the license key. Copy your **RSA public key** from [QuickStart](https://app.cryptolens.io/docs/api/v3/QuickStart) or your one-line **ML-DSA Publisher Public Key** from [Account Security](https://app.cryptolens.io/Security#license-signing-keys).
 
-For ML-DSA-44, enable the `ml-dsa` Cargo feature and use OpenSSL 3.5 or later. RSA works with the default features. The SDK selects the signature algorithm from your public key.
+The SDK selects the signature algorithm from your public key. This example assumes a node-locked license and runs inside an async function returning `Result<(), Box<dyn std::error::Error>>`.
 
 ```rust
 use cryptolens::{helpers, methods::Key};
@@ -15,6 +31,10 @@ let key = Key::new(access_token, public_key)?;
 let machine_code = helpers::get_machine_code()?;
 let license = key.activate(product_id, license_key, Some(&machine_code)).await?;
 
+if !license.is_on_right_machine(&machine_code) {
+    return Err("The signed license does not include this device".into());
+}
+
 if license.feature1 {
     println!("Welcome to the Pro version!");
 }
@@ -22,7 +42,7 @@ if license.feature1 {
 
 Both `activate` and `get_key` verify the signature, product ID and license key. License keys match regardless of ASCII letter case.
 
-For node-locked licenses, use a stable machine code and check `license.is_on_right_machine(&machine_code)`. For unlimited devices, pass `None` instead of `Some(&machine_code)`. Apply expiry and other license rules as needed.
+For unlimited devices, pass `None` instead of `Some(&machine_code)` and skip the machine check. Apply expiry and other license rules as needed.
 
 - `key.get_key(product_id, license_key).await?` retrieves a license without activating a device. Your token needs **Get Key** permission. A lookup can return a blocked license.
 - `key.deactivate` releases a device or seat (**Deactivate**). Pass `DeactivationMode::NodeLocked` or `DeactivationMode::Floating`.
@@ -57,6 +77,8 @@ use cryptolens::{Client, methods::Key};
 let client = Client::new().with_server_url("https://licenses.example.com:8080")?;
 let key = Key::with_client(client, access_token, public_key)?;
 ```
+
+For a floating license, find your device in `license.activated_machines`. Its `floating_expires` field gives the lease deadline in Unix seconds, or `None` when no deadline was supplied. Renew the seat with `activate_with_params` before the lease ends. Loading a saved license does not renew it.
 
 ## Customer licenses
 
@@ -129,6 +151,6 @@ Each run releases its test device and floating seat, removes its two temporary d
 ## Existing integrations
 
 - **From 0.0.1** you can keep using blocking `KeyActivate` while pinned to that version. To upgrade, use async `Key::activate`, snake_case fields such as `license.key`, and `LicenseKey::load_from_string` for saved licenses.
-- **From Git 0.0.2** you can keep `Client::key_activate`, its builder, and the explicit signature check. `Key::with_client` adds automatic verification to a custom HTTP client. Handle `ActivatedMachine::ip` as `Option<IpAddr>`, `DataObject::int_value` as `i32`, and hidden IDs as `None`. Update exhaustive `Error` matches for verification and machine-code errors.
+- **From Git 0.0.2** you can keep `Client::key_activate`, its builder, and the explicit signature check. `Key::with_client` adds automatic verification to a custom HTTP client. Handle `ActivatedMachine::ip` as `Option<IpAddr>`, include `floating_expires` when constructing an `ActivatedMachine`, and treat `DataObject::int_value` as `i32` and hidden IDs as `None`. Update exhaustive `Error` matches for verification and machine-code errors.
 
 Keep your existing machine code when upgrading. The helper matches Python's `GetMachineCode(v=2)` on Linux, macOS, and Windows, and .NET's `GetMachineCodePI(v: 2)` on Windows.

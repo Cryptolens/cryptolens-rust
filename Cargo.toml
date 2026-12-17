@@ -5,7 +5,7 @@ license-file = "LICENSE.md"
 homepage = "https://github.com/cryptolens/cryptolens-rust"
 documentation = "https://help.cryptolens.io/"
 repository = "https://github.com/cryptolens/cryptolens-rust"
-version = "0.1.0"
+version = "0.1.1"
 authors = ["Cryptolens AB"]
 edition = "2024"
 

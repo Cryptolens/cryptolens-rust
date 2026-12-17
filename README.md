@@ -1,4 +1,4 @@
-# Cryptolens for Rust
+# Devolens SDK (formerly Cryptolens) for Rust
 
 Activate license keys from Rust and verify saved licenses offline. You'll need the OpenSSL headers and libraries to build the crate. [OpenSSL setup](https://docs.rs/openssl/latest/openssl/#automatic) · [Devolens API reference](https://app.cryptolens.io/docs/api/v3)
 

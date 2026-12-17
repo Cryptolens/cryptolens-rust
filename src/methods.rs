@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use crate::models::{KeyActivateParams, LicenseKey, LicenseResponse};
 use crate::signing::VerificationKey;
-use crate::{Client, Error, Result};
+use crate::{Client, Result};
 
 mod analytics;
 mod customer;

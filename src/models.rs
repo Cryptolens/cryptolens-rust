@@ -1,6 +1,6 @@
 //! License models, request parameters, and signed license files.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -92,11 +92,18 @@ pub struct LicenseKey {
 pub struct ActivatedMachine {
     #[serde(alias = "Mid", deserialize_with = "nullable_string")]
     pub mid: String,
-    /// Absent when the account does not store IP addresses.
+    /// Device IP without the port, or None when the address is hidden.
     #[serde(alias = "IP", default, deserialize_with = "optional_ip")]
     pub ip: Option<IpAddr>,
     #[serde(alias = "Time")]
     pub time: Timestamp,
+    /// Floating lease deadline in Unix seconds. The application decides whether to enforce it.
+    #[serde(
+        alias = "FloatingExpires",
+        default,
+        deserialize_with = "optional_lease_expiry"
+    )]
+    pub floating_expires: Option<Timestamp>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -146,8 +153,21 @@ fn optional_ip<'de, D: Deserializer<'de>>(
 ) -> std::result::Result<Option<IpAddr>, D::Error> {
     Option::<String>::deserialize(input)?
         .filter(|ip| !ip.is_empty())
-        .map(|ip| ip.parse().map_err(serde::de::Error::custom))
+        .map(|ip| {
+            // License Server includes the client port on floating activations.
+            ip.parse::<IpAddr>()
+                .or_else(|_| ip.parse::<SocketAddr>().map(|endpoint| endpoint.ip()))
+                .map_err(serde::de::Error::custom)
+        })
         .transpose()
+}
+
+fn optional_lease_expiry<'de, D: Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<Option<Timestamp>, D::Error> {
+    // The API also uses zero for a machine without a floating lease.
+    let expiry = Option::<Timestamp>::deserialize(input)?;
+    Ok(expiry.filter(|&value| value != 0))
 }
 
 fn nullable_string<'de, D: Deserializer<'de>>(input: D) -> std::result::Result<String, D::Error> {
@@ -495,6 +515,43 @@ mod tests {
 
     use super::*;
     use crate::client::TokenizedParams;
+
+    #[test]
+    fn floating_activations_accept_license_server_endpoints() {
+        for (endpoint, address) in [
+            ("192.0.2.7:54321", "192.0.2.7"),
+            ("[2001:db8::1]:54321", "2001:db8::1"),
+            ("192.0.2.7", "192.0.2.7"),
+            ("2001:db8::1", "2001:db8::1"),
+        ] {
+            let data = serde_json::json!({
+                "Mid": "floating:device", "IP": endpoint,
+                "Time": 1700000000, "FloatingExpires": 1700000120
+            });
+            let machine: ActivatedMachine = serde_json::from_value(data).unwrap();
+            assert_eq!(machine.ip, Some(address.parse().unwrap()));
+            assert_eq!(machine.floating_expires, Some(1700000120));
+        }
+    }
+
+    #[test]
+    fn hidden_addresses_and_absent_leases_remain_optional() {
+        for data in [
+            serde_json::json!({"mid": "device", "time": 1}),
+            serde_json::json!({"mid": "device", "time": 1, "ip": "", "floatingExpires": 0}),
+            serde_json::json!({"mid": "device", "time": 1, "ip": null, "floatingExpires": null}),
+        ] {
+            let machine: ActivatedMachine = serde_json::from_value(data).unwrap();
+            assert_eq!(machine.ip, None);
+            assert_eq!(machine.floating_expires, None);
+        }
+    }
+
+    #[test]
+    fn invalid_endpoints_are_rejected() {
+        let data = serde_json::json!({"mid": "device", "time": 1, "ip": "192.0.2.7:65536"});
+        assert!(serde_json::from_value::<ActivatedMachine>(data).is_err());
+    }
 
     #[test]
     fn verified_requests_require_the_signed_key() {

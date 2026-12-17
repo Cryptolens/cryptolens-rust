@@ -1,4 +1,5 @@
 use super::*;
+use crate::Error;
 use mockito::Server;
 
 const PUBLIC_KEY: &str = include_str!("../../examples/data/public-key.xml");

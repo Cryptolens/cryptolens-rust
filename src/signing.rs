@@ -1,7 +1,9 @@
 //! Select verification from the caller's trusted key, never from a server response.
 
 use crate::models::{PublicKey, RsaKeyValue};
-use crate::{Error, Result};
+#[cfg(not(feature = "ml-dsa"))]
+use crate::Error;
+use crate::Result;
 
 pub(crate) enum VerificationKey {
     Rsa(PublicKey),

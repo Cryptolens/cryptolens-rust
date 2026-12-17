@@ -10,9 +10,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .nth(1)
         .ok_or("Pass the license key as the first argument")?;
 
-    let keys = Key::new(access_token, &public_key)?;
+    // Supply RSA XML or, with the ml-dsa feature, the ML-DSA publisher public key.
+    let key = Key::new(access_token, &public_key)?;
     let machine_code = helpers::get_machine_code()?;
-    let license = keys
+    let license = key
         .activate(product_id, &license_key, Some(&machine_code))
         .await?;
 
@@ -20,6 +21,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if !license.is_on_right_machine(&machine_code) {
         return Err("The signed license does not include this device".into());
     }
-    println!("Activation and signature verification succeeded.");
+    if license.feature1 {
+        println!("Welcome to the Pro version!");
+    } else {
+        println!("Welcome!");
+    }
     Ok(())
 }

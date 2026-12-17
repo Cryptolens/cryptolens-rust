@@ -6,6 +6,7 @@
 
 mod client;
 mod error;
+mod signing;
 
 pub mod helpers;
 pub mod methods;

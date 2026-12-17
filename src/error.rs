@@ -14,6 +14,12 @@ pub enum Error {
     #[error("the response does not contain a signed license")]
     MissingSignature,
 
+    #[error("expected an RSA XML public key or an ML-DSA-44 publisher public key")]
+    InvalidPublicKey,
+
+    #[error("the signed response format does not match the public key")]
+    SignatureFormat,
+
     #[error("the license signature is invalid")]
     InvalidSignature,
 

@@ -8,6 +8,7 @@ use derive_builder::Builder;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::client::ApiResponse;
+use crate::signing::VerificationKey;
 use crate::{Error, Result, Timestamp};
 
 mod customer_licenses;
@@ -75,8 +76,11 @@ pub struct LicenseKey {
     #[serde(alias = "Signature")]
     pub signature: Option<String>,
 
-    #[serde(skip, default)]
-    license_key_bytes: Vec<u8>,
+    // RSA signs the license itself. ML-DSA signs an envelope containing the license.
+    #[serde(skip)]
+    signed_bytes: Vec<u8>,
+    #[serde(skip)]
+    ml_dsa: bool,
     #[serde(skip, default)]
     signature_bytes: Vec<u8>,
     #[serde(skip)]
@@ -185,8 +189,10 @@ pub struct KeyActivateParams {
     pub friendly_name: Option<String>,
     #[builder(setter(into, strip_option), default)]
     pub fields_to_return: Option<u64>,
-    #[builder(setter(skip), default = 1)]
-    sign_method: u64,
+    #[builder(setter(skip), default = "Some(1)")]
+    sign_method: Option<u64>,
+    #[builder(setter(skip), default)]
+    license_format: Option<&'static str>,
     #[builder(setter(into, strip_option), default)]
     pub metadata: Option<bool>,
     #[builder(setter(into, strip_option), default)]
@@ -227,45 +233,79 @@ impl LicenseKey {
             })
     }
 
-    /// Checks the signature of the original response returned by the server.
+    pub(crate) fn for_request(self, product_id: u64, requested_key: &str) -> Result<Self> {
+        if self.product_id != product_id {
+            return Err(Error::ProductMismatch);
+        }
+        let signed_key = self.key.as_deref().ok_or(Error::LicenseKeyMismatch)?;
+        if signed_key.is_empty() || !signed_key.eq_ignore_ascii_case(requested_key) {
+            return Err(Error::LicenseKeyMismatch);
+        }
+        Ok(self)
+    }
+
+    /// Explicit RSA check for the original Client::key_activate API.
+    /// Key::activate and Key::get_key already verify the selected signature.
     pub fn has_valid_signature(
         &self,
         public_key: impl TryInto<PublicKey, Error = Error>,
     ) -> Result<bool> {
+        if self.ml_dsa {
+            return Ok(false);
+        }
         verify_signature(
-            &self.license_key_bytes,
+            &self.signed_bytes,
             &self.signature_bytes,
             &public_key.try_into()?,
         )
     }
 
-    /// Saves the original signed payload in the string-signature format shared by the SDKs.
+    /// Saves the original signed response for offline use with either algorithm.
     /// Changes to the model fields do not change the saved payload.
     pub fn save_as_string(&self) -> Result<String> {
-        if self.license_key_bytes.is_empty() || self.signature_bytes.is_empty() {
+        if self.signed_bytes.is_empty() || self.signature_bytes.is_empty() {
             return Err(Error::MissingSignature);
         }
         let mut response = serde_json::json!({
-            "licenseKey": STANDARD.encode(&self.license_key_bytes),
             "signature": STANDARD.encode(&self.signature_bytes),
             "result": 0,
             "message": ""
         });
+        let field = if self.ml_dsa {
+            "signedPayload"
+        } else {
+            "licenseKey"
+        };
+        response[field] = STANDARD.encode(&self.signed_bytes).into();
         if let Some(metadata) = &self.response_metadata {
             response["metadata"] = metadata.clone();
         }
         Ok(response.to_string())
     }
 
-    /// Loads a signed response from Rust, Python or .NET (SignMethod=1).
-    /// Supply a maximum signature age to limit offline use. License expiry is a separate policy.
+    /// Verifies a saved license against the same product and key as an online request.
+    pub fn load_for_key(
+        public_key: &str,
+        saved: &str,
+        product_id: u64,
+        license_key: &str,
+        max_age: Option<Duration>,
+    ) -> Result<Self> {
+        Self::load_from_string(public_key, saved, max_age)?.for_request(product_id, license_key)
+    }
+
+    /// Verifies the signature and optional maximum signature age of an RSA or ML-DSA file.
+    /// Use load_for_key when the expected product and license key are known.
     pub fn load_from_string(
-        rsa_public_key: &str,
+        public_key: &str,
         saved: &str,
         max_age: Option<Duration>,
     ) -> Result<Self> {
+        if saved.len() > 8 * 1024 * 1024 {
+            return Err(Error::Custom("The signed license exceeds 8 MiB.".into()));
+        }
         let response: KeyActivateResponse = serde_json::from_str(saved)?;
-        let public_key = RsaKeyValue::from_xml_str(rsa_public_key)?.try_into()?;
+        let public_key = VerificationKey::parse(public_key)?;
         let license = response.into_license(Some(&public_key))?;
         if let Some(max_age) = max_age {
             let now = SystemTime::now()
@@ -317,13 +357,36 @@ impl TryFrom<KeyActivateResponse> for LicenseKey {
 }
 
 impl KeyActivateResponse {
-    fn into_license(self, public_key: Option<&PublicKey>) -> Result<LicenseKey> {
+    fn into_license(self, public_key: Option<&VerificationKey>) -> Result<LicenseKey> {
         self.0.into_result()?.into_license(public_key)
     }
 }
 
 impl LicenseResponse {
-    pub(crate) fn into_license(self, public_key: Option<&PublicKey>) -> Result<LicenseKey> {
+    pub(crate) fn into_license(self, public_key: Option<&VerificationKey>) -> Result<LicenseKey> {
+        let rsa_key = match public_key {
+            #[cfg(feature = "ml-dsa")]
+            Some(VerificationKey::MlDsa44(key)) => {
+                if self.license_key.is_some() {
+                    return Err(Error::SignatureFormat);
+                }
+                let encoded = self.signed_payload.ok_or(Error::SignatureFormat)?;
+                let data = STANDARD.decode(encoded)?;
+                let signature = STANDARD.decode(self.signature.unwrap_or_default())?;
+                if signature.is_empty() {
+                    return Err(Error::MissingSignature);
+                }
+                let mut license = crate::signing::ml_dsa::verify(key, &data, &signature)?;
+                license.signed_bytes = data;
+                license.signature_bytes = signature;
+                license.ml_dsa = true;
+                return Ok(license);
+            }
+            _ if self.signed_payload.is_some() => return Err(Error::SignatureFormat),
+            Some(VerificationKey::Rsa(key)) => Some(key),
+            None => None,
+        };
+
         match self.license_key {
             None => Err(Error::Custom(
                 "licenseKey field is required for success result".into(),
@@ -333,7 +396,7 @@ impl LicenseResponse {
             Some(LicenseKeyResponse::Base64(encoded)) => {
                 let data = STANDARD.decode(encoded)?;
                 let signature = STANDARD.decode(self.signature.unwrap_or_default())?;
-                if let Some(public_key) = public_key {
+                if let Some(public_key) = rsa_key {
                     if signature.is_empty() {
                         return Err(Error::MissingSignature);
                     }
@@ -342,7 +405,7 @@ impl LicenseResponse {
                     }
                 }
                 let mut license: LicenseKey = serde_json::from_slice(&data)?;
-                license.license_key_bytes = data;
+                license.signed_bytes = data;
                 license.signature_bytes = signature;
                 license.response_metadata = self.metadata;
                 Ok(license)
@@ -367,12 +430,36 @@ impl TryFrom<RsaKeyValue> for PublicKey {
         let modulus = openssl::bn::BigNum::from_slice(&modulus_decoded)?;
         let exponent = openssl::bn::BigNum::from_slice(&exponent_decoded)?;
 
+        // OpenSSL can construct a key from components that cannot verify a signature.
+        // Reject unusable keys before an activation can consume a device slot.
+        if modulus.num_bits() < 1024
+            || !modulus.is_bit_set(0)
+            || !(2..=31).contains(&exponent.num_bits())
+            || !exponent.is_bit_set(0)
+        {
+            return Err(Error::InvalidPublicKey);
+        }
         let keypair = openssl::rsa::Rsa::from_public_components(modulus, exponent)?;
         Ok(openssl::pkey::PKey::from_rsa(keypair)?)
     }
 }
 
 impl KeyActivateParams {
+    pub(crate) fn sign_with(&mut self, public_key: &VerificationKey) {
+        match public_key {
+            VerificationKey::Rsa(_) => {
+                self.sign = Some(true);
+                self.model_version.get_or_insert(3);
+            }
+            #[cfg(feature = "ml-dsa")]
+            VerificationKey::MlDsa44(_) => {
+                self.sign = None;
+                self.sign_method = None;
+                self.license_format = Some(crate::signing::ml_dsa::FORMAT);
+            }
+        }
+    }
+
     pub fn builder() -> KeyActivateParamsBuilder {
         KeyActivateParamsBuilder::default()
     }
@@ -387,6 +474,8 @@ pub struct KeyActivateResponse(ApiResponse<LicenseResponse>);
 pub(crate) struct LicenseResponse {
     #[serde(alias = "LicenseKey")]
     license_key: Option<LicenseKeyResponse>,
+    #[serde(alias = "SignedPayload")]
+    signed_payload: Option<String>,
     #[serde(alias = "Signature")]
     signature: Option<String>,
     #[serde(alias = "Metadata")]
@@ -406,6 +495,23 @@ mod tests {
 
     use super::*;
     use crate::client::TokenizedParams;
+
+    #[test]
+    fn verified_requests_require_the_signed_key() {
+        for key in [None, Some(String::new())] {
+            let mut license = LicenseKey::load_from_string(
+                include_str!("../examples/data/public-key.xml"),
+                include_str!("../examples/data/license.skm"),
+                None,
+            )
+            .unwrap();
+            license.key = key;
+            assert!(matches!(
+                license.for_request(3646, "requested"),
+                Err(Error::LicenseKeyMismatch)
+            ));
+        }
+    }
 
     #[test]
     fn signature_age_includes_the_boundary_and_rejects_future_dates() {

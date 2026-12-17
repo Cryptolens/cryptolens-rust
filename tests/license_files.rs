@@ -176,3 +176,36 @@ fn accepts_restricted_ids_private_ip_addresses_and_signed_data_values() {
     let unlimited: LicenseKey = serde_json::from_value(data).unwrap();
     assert!(!unlimited.is_on_right_machine("289jf2afs3"));
 }
+
+#[test]
+fn offline_identity_is_checked_without_changing_the_signed_key() {
+    let load = |id, key| LicenseKey::load_for_key(PUBLIC_KEY, SIGNED_RESPONSE, id, key, None);
+    let license = load(3646, "mpdwy-pqaow-fksch-sgaau").unwrap();
+    assert_eq!(license.key.as_deref(), Some("MPDWY-PQAOW-FKSCH-SGAAU"));
+    assert!(matches!(
+        load(1, "MPDWY-PQAOW-FKSCH-SGAAU"),
+        Err(Error::ProductMismatch)
+    ));
+    let wrong_key = load(3646, "wrong");
+    assert!(matches!(wrong_key, Err(Error::LicenseKeyMismatch)));
+}
+
+#[test]
+fn invalid_keys_and_server_urls_fail_before_activation() {
+    use cryptolens::{Client, methods::Key};
+
+    let invalid = "<RSAKeyValue><Modulus>AQ==</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>";
+    assert!(Key::new("demo", invalid).is_err());
+    assert!(Key::new("demo", "invalid key").is_err());
+    assert!(Key::new("demo", &format!("\u{feff}  {PUBLIC_KEY}")).is_ok());
+    for url in ["file:///tmp", "https://user@host", "https://host/?x=1"] {
+        assert!(Client::new().with_server_url(url).is_err());
+    }
+}
+
+#[cfg(not(feature = "ml-dsa"))]
+#[test]
+fn disabled_ml_dsa_reports_the_required_feature() {
+    let result = cryptolens::methods::Key::new("demo", include_str!("data/ml-dsa-44.pub"));
+    assert!(matches!(result, Err(Error::Custom(message)) if message.contains("ml-dsa")));
+}

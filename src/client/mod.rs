@@ -29,6 +29,23 @@ impl Client {
         Self::default()
     }
 
+    /// Use a self-hosted License Server. Supply the base URL without the /api suffix.
+    pub fn with_server_url(mut self, server_url: &str) -> Result<Self> {
+        let invalid = || Error::Custom("Invalid License Server base URL.".into());
+        let url = reqwest::Url::parse(server_url).map_err(|_| invalid())?;
+        if !matches!(url.scheme(), "http" | "https")
+            || !url.has_host()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err(invalid());
+        }
+        self.api_url = format!("{}/api", url.as_str().trim_end_matches('/'));
+        Ok(self)
+    }
+
     /// Performs an activation with the caller's signing options. For automatic signature
     /// verification use [`Key::activate`](crate::methods::Key::activate).
     pub async fn key_activate(

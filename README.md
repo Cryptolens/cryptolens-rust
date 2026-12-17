@@ -4,45 +4,59 @@ Activate license keys from Rust and verify saved licenses offline. You'll need t
 
 ## Key verification
 
-Use a token with **Activate** permission and your account's RSA public key (XML). For a node-locked license, set **Maximum Number of Machines** above zero.
+Create an access token with **Activate** permission and make sure it can return the license key. Copy your **RSA public key** from [QuickStart](https://app.cryptolens.io/docs/api/v3/QuickStart) or your one-line **ML-DSA Publisher Public Key** from [Account Security](https://app.cryptolens.io/Security#license-signing-keys).
+
+For ML-DSA-44, enable the `ml-dsa` Cargo feature and use OpenSSL 3.5 or later. RSA works with the default features. The SDK selects the signature algorithm from your public key.
 
 ```rust
-use cryptolens::{Error, helpers, methods::Key};
+use cryptolens::{helpers, methods::Key};
 
-let keys = Key::new(access_token, rsa_public_key_xml)?;
-let device = helpers::get_machine_code()?;
-let license = keys.activate(product_id, license_key, Some(&device)).await?;
+let key = Key::new(access_token, public_key)?;
+let machine_code = helpers::get_machine_code()?;
+let license = key.activate(product_id, license_key, Some(&machine_code)).await?;
 
-if !license.is_on_right_machine(&device) {
-    return Err(Error::Custom("Device check failed".into()));
+if license.feature1 {
+    println!("Welcome to the Pro version!");
 }
 ```
 
-`activate` verifies the signature and product ID, plus the key if the response includes it. Before unlocking a feature, check `license.block`, `license.expires_at()?`, and its feature flag. For unlimited devices, pass `None` and skip the device check.
+Both `activate` and `get_key` verify the signature, product ID and license key. License keys match regardless of ASCII letter case.
 
-- `keys.get_key(product_id, license_key).await?` reads a signed license without using a slot (**Get Key**). A lookup can return a blocked license.
-- `keys.deactivate` releases a device or seat (**Deactivate**). Pass `DeactivationMode::NodeLocked` or `DeactivationMode::Floating`.
-- `keys.activate_with_params` accepts a `KeyActivateParams` with options such as a friendly name.
+For node-locked licenses, use a stable machine code and check `license.is_on_right_machine(&machine_code)`. For unlimited devices, pass `None` instead of `Some(&machine_code)`. Apply expiry and other license rules as needed.
 
-Try `cargo run --example activate -- YOUR_LICENSE_KEY` after setting `CRYPTOLENS_ACCESS_TOKEN`, `CRYPTOLENS_PRODUCT_ID`, and `CRYPTOLENS_PUBLIC_KEY_FILE` (the path to the XML file). [Activation example](examples/activate.rs)
+- `key.get_key(product_id, license_key).await?` retrieves a license without activating a device. Your token needs **Get Key** permission. A lookup can return a blocked license.
+- `key.deactivate` releases a device or seat (**Deactivate**). Pass `DeactivationMode::NodeLocked` or `DeactivationMode::Floating`.
+- `key.activate_with_params` accepts a `KeyActivateParams` with options such as a friendly name or floating time interval.
+
+To run the [activation example](examples/activate.rs), set `CRYPTOLENS_ACCESS_TOKEN`, `CRYPTOLENS_PRODUCT_ID` and `CRYPTOLENS_PUBLIC_KEY_FILE` (the path to your public key). Run `cargo run --example activate -- YOUR_LICENSE_KEY`. For ML-DSA-44, add `--features ml-dsa` before `--example`.
 
 ## Offline verification
 
-Save the signed license after activation or lookup. Here the app accepts a saved signature up to seven days old.
+Save the signed license after activation or lookup. You can verify it on the next launch without an access token. This example accepts a signature up to seven days old.
 
 ```rust
-use cryptolens::{Error, LicenseKey};
+use cryptolens::LicenseKey;
 use std::time::Duration;
 
 let saved = license.save_as_string()?;
+
+// On the next launch, read the saved string from disk.
 let max_age = Duration::from_secs(7 * 24 * 60 * 60);
-let cached = LicenseKey::load_from_string(rsa_public_key_xml, &saved, Some(max_age))?;
-if cached.product_id != product_id {
-    return Err(Error::ProductMismatch);
-}
+let cached = LicenseKey::load_for_key(public_key, &saved, product_id, license_key, Some(max_age))?;
 ```
 
-Pass `None` for no age limit. Apply the same access checks you use online. Python and .NET use the same signed format (`SignMethod=1`). Try `cargo run --example from_str` with the bundled license. [Offline example](examples/from_str.rs)
+Pass `None` for no age limit. The age of the signature is independent of the license expiry date. If you only have the public key and the signed file, `LicenseKey::load_from_string(public_key, &saved, None)` verifies the signature without comparing the product ID or license key. See the [offline example](examples/from_str.rs).
+
+## License Server
+
+Use the License Server's public key when it signs licenses locally. For responses signed by the publisher, use the publisher's public key. The same activation and lookup methods work with either server.
+
+```rust
+use cryptolens::{Client, methods::Key};
+
+let client = Client::new().with_server_url("https://licenses.example.com:8080")?;
+let key = Key::with_client(client, access_token, public_key)?;
+```
 
 ## Customer licenses
 
@@ -82,7 +96,7 @@ With `CRYPTOLENS_ACCESS_TOKEN` and `CRYPTOLENS_PRODUCT_ID` set, run `cargo run -
 
 ## Testing with a sample license
 
-Run `cargo test` for the offline suite. GitHub Actions also checks formatting, runs Clippy, and scans the Rust code and workflows with Semgrep. [CI workflow](.github/workflows/ci.yml)
+Run `cargo test` for the default build and `cargo test --features ml-dsa` for both algorithms. If your system uses an older OpenSSL, run `cargo test --features ml-dsa,openssl/vendored` to build a compatible copy for testing. GitHub Actions also checks formatting, runs Clippy, and scans the Rust code and workflows with Semgrep. [CI workflow](.github/workflows/ci.yml)
 
 <details>
 <summary>Run the live tests against your own sample license</summary>

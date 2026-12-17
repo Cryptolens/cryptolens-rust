@@ -11,10 +11,13 @@ edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
+[features]
+ml-dsa = []
+
 [dependencies]
 base64 = { version = "0.22" }
 derive_builder = { version = "0.20" }
-openssl = { version = "0.10" }
+openssl = { version = "0.10.82" }
 reqwest = { version = "0.12", features = ["default-tls","json"], default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde-xml-rs = {version = "0.8" }

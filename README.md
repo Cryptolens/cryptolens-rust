@@ -1,6 +1,10 @@
-# Devolens SDK (formerly Cryptolens) for Rust
+# Devolens Rust SDK for Software Licensing
 
-Activate license keys from Rust and verify saved licenses offline. You'll need the OpenSSL headers and libraries to build the crate. [OpenSSL setup](https://docs.rs/openssl/latest/openssl/#automatic) · [Devolens API reference](https://app.cryptolens.io/docs/api/v3)
+[Devolens](https://devolens.com/) (formerly Cryptolens) helps you manage software licenses for your Rust applications. You can [activate a license key](#key-verification) with the async API and save the signed license for the next time your application starts.
+
+For example, if your customers work offline for several days at a time, you can [verify the saved license](#offline-verification) and set a limit on how old the signature can be. If you use floating licenses, your application still needs to renew its seat before the lease expires.
+
+You'll need the OpenSSL headers and libraries to build the crate. [OpenSSL setup](https://docs.rs/openssl/latest/openssl/#automatic) · [Devolens API reference](https://app.cryptolens.io/docs/api/v3)
 
 ## Installation
 

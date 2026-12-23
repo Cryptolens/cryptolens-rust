@@ -1,6 +1,6 @@
 [package]
 name = "cryptolens"
-description = "Rust Interface for Cryptolens Web API"
+description = "Devolens (formerly Cryptolens) Rust SDK for software licensing, offline license verification, floating licenses and usage-based licensing."
 license-file = "LICENSE.md"
 homepage = "https://github.com/cryptolens/cryptolens-rust"
 documentation = "https://help.cryptolens.io/"

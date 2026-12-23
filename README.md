@@ -286,7 +286,7 @@ A successful run releases its test device and floating seat, removes its two tem
 
 ## Existing integrations
 
-Keep using the same machine code when you upgrade so customers don't have to register their devices again. The Rust helper matches Python's `GetMachineCode(v=2)` on Linux, macOS and Windows, and .NET's `GetMachineCodePI(v: 2)` on Windows.
+> Keep using the same machine code when you upgrade so customers don't have to register their devices again. The Rust helper matches Python's `GetMachineCode(v=2)` on Linux, macOS and Windows, and .NET's `GetMachineCodePI(v: 2)` on Windows.
 
 <details>
 <summary>Upgrading from 0.0.1 or Git 0.0.2</summary>
